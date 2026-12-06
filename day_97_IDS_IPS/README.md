@@ -1,0 +1,615 @@
+# Intrusion Detection and Intrusion Prevention Systems (IDS/IPS)
+
+## 1. Technical Scope
+
+An Intrusion Detection System (IDS) monitors network or host activity to identify suspicious behavior, security policy violations, and known attack indicators.
+
+An Intrusion Prevention System (IPS) extends detection with an active response mechanism. Depending on its configured policies, it can block network sources, reject traffic, terminate connections, or apply other preventive controls.
+
+The implementations in this repository model a network security monitoring environment with four principal capabilities:
+
+- Signature-based intrusion detection.
+- Statistical anomaly detection.
+- Network sensor and detection rule management.
+- Alert management and intrusion prevention.
+
+The five implementations provide different engineering perspectives on the same security domain. Python emphasizes workflow simulation, JavaScript provides event-driven processing, C++ implements a resource-conscious detection engine, Java models enterprise services, and PostgreSQL provides persistent relational management.
+
+## 2. IDS and IPS Architecture
+
+A typical monitoring architecture contains the following components:
+
+| Component | Responsibility |
+|---|---|
+| Network traffic | Supplies packets, flows, and connection metadata |
+| Network sensor | Collects and forwards traffic observations |
+| Event processor | Validates and normalizes telemetry |
+| Signature detector | Matches traffic against known indicators |
+| Anomaly detector | Identifies deviations from normal behavior |
+| Rule manager | Maintains detection policies |
+| Alert manager | Records and correlates findings |
+| IPS controller | Applies configured preventive actions |
+| Audit subsystem | Preserves operational and administrative history |
+
+### Processing architecture
+
+Network traffic
+→ Sensor collection
+→ Event validation
+→ Signature inspection
+→ Anomaly analysis
+→ Alert classification
+→ Correlation
+→ Response decision
+→ Audit and reporting
+
+Detection and prevention are separate responsibilities. A detection result does not automatically imply that traffic must be blocked. The response depends on the rule action, severity, deployment configuration, and operational risk.
+
+## 3. Signature-Based Detection
+
+Signature detection identifies traffic containing predefined patterns associated with known threats.
+
+A signature can represent:
+
+- SQL injection indicators.
+- Directory traversal sequences.
+- Suspicious command execution patterns.
+- Known malware communication indicators.
+- Protocol-specific attack characteristics.
+
+The implementations use regular-expression matching against a bounded payload field.
+
+For example, a rule can identify the combination of `UNION SELECT` or `OR 1=1` commonly associated with SQL injection attempts.
+
+### Detection workflow
+
+1. A sensor submits a network event.
+2. The event is validated.
+3. Active rules are retrieved.
+4. Each applicable signature is evaluated.
+5. Matching rules produce detection findings.
+6. Findings are classified by severity.
+7. The configured response action is evaluated.
+
+### Rule structure
+
+| Attribute | Purpose |
+|---|---|
+| Rule ID | Unique rule identity |
+| Name | Human-readable rule description |
+| Pattern | Detection expression |
+| Detection type | Signature, anomaly, or policy |
+| Severity | Security impact classification |
+| Action | Log, alert, or block |
+| Enabled state | Controls rule execution |
+| Version | Identifies configuration changes |
+
+A rule can be disabled without deleting its definition. This preserves administrative control and allows investigation of previous detection behavior.
+
+### Limitations
+
+Signature detection depends on the quality and coverage of its rule set. It can miss previously unknown attacks, modified payloads, encrypted content, and attacks that do not expose recognizable indicators.
+
+Regular expressions are useful for demonstrating detection logic but are not substitutes for complete protocol-aware inspection.
+
+## 4. Anomaly-Based Detection
+
+Anomaly detection identifies activity that differs from an established baseline.
+
+Unlike signature detection, it does not require an exact match against a known attack pattern.
+
+The implementations use a rolling statistical model based on traffic volume.
+
+For observations \(x_1, x_2, \ldots, x_n\), the arithmetic mean is:
+
+\[
+\mu = \frac{1}{n}\sum_{i=1}^{n}x_i
+\]
+
+The population standard deviation is:
+
+\[
+\sigma =
+\sqrt{\frac{1}{n}\sum_{i=1}^{n}(x_i-\mu)^2}
+\]
+
+The standardized deviation is:
+
+\[
+z = \frac{x-\mu}{\sigma}
+\]
+
+An observation is classified as an anomaly when its positive standardized deviation exceeds the configured threshold.
+
+The example implementations use a threshold of 3.0 and require at least ten baseline observations.
+
+### Baseline management
+
+The anomaly detector maintains a separate history for each sensor and source IP address.
+
+This prevents traffic generated by unrelated sources from being combined into one baseline.
+
+A bounded rolling window prevents unlimited memory growth.
+
+### Important edge cases
+
+- Insufficient observations: no statistical decision is made.
+- Zero standard deviation: an observation above the baseline is treated as an extreme deviation.
+- Changing network behavior: historical baselines can become outdated.
+- High-volume legitimate traffic: may generate false positives.
+- Low-and-slow attacks: may remain within the established baseline.
+
+A production anomaly detection system should evaluate multiple features, such as connection rates, destination diversity, packet sizes, protocol distributions, failed connections, and temporal patterns.
+
+## 5. Network Sensors
+
+A network sensor observes traffic and produces telemetry for the detection engine.
+
+Sensors can operate at different network locations and may monitor:
+
+- Internal enterprise segments.
+- Internet-facing application networks.
+- Data center traffic.
+- Cloud infrastructure.
+- Individual hosts.
+- Network boundaries.
+
+Each sensor has an identity, management address, network association, operational state, and processing metrics.
+
+### Sensor lifecycle
+
+| State | Meaning |
+|---|---|
+| ACTIVE | Sensor can submit events |
+| DISABLED | Sensor is unavailable for processing |
+| MAINTENANCE | Sensor is undergoing maintenance |
+
+The Python, C++, and Java implementations validate sensor availability and restrict submitted source addresses to the configured network prefix.
+
+The JavaScript implementation provides a simplified prefix-based authorization model.
+
+The PostgreSQL implementation stores sensor registration, network ownership, heartbeat information, and event-processing counters.
+
+Production network authorization should use complete CIDR-aware validation rather than simple string-prefix comparisons.
+
+## 6. Detection Rule Management
+
+Detection rules define the conditions under which traffic is considered suspicious.
+
+A rule manager controls the lifecycle of detection policies.
+
+### Rule lifecycle
+
+DRAFT → ACTIVE → DISABLED → ACTIVE → RETIRED
+
+- DRAFT: Rule definition is prepared.
+- ACTIVE: Rule participates in detection.
+- DISABLED: Rule is temporarily excluded.
+- RETIRED: Rule is no longer used operationally but remains available for historical reference.
+
+### Rule management operations
+
+| Operation | Purpose |
+|---|---|
+| Create | Register a new rule |
+| Validate | Check required fields and expression syntax |
+| Enable | Include the rule in detection |
+| Disable | Suspend detection |
+| Update | Change rule parameters |
+| Remove | Delete a rule from the in-memory registry |
+| Retire | Preserve a historical rule definition |
+
+The implementations use unique rule identifiers to prevent accidental duplication.
+
+The PostgreSQL database also maintains rule versions and administrative audit records.
+
+### Operational considerations
+
+A rule should be tested before activation. Incorrect expressions can cause false positives, false negatives, excessive processing time, or unexpected prevention actions.
+
+Regular expressions should be bounded in complexity and tested against adversarial input to reduce the risk of excessive backtracking.
+
+Rule updates should be authorized, versioned, and auditable.
+
+## 7. Alert Classification and Correlation
+
+An alert represents a security finding requiring operational attention.
+
+It is different from the original network event.
+
+A single network event can produce multiple detection results if multiple rules match.
+
+A detection result records the evaluation outcome. An alert records a finding that requires attention.
+
+### Severity classification
+
+| Severity | Interpretation |
+|---|---|
+| LOW | Limited security significance |
+| MEDIUM | Suspicious activity requiring examination |
+| HIGH | Significant potential security threat |
+| CRITICAL | Serious security event requiring urgent response |
+
+Severity and response action are independent attributes.
+
+A high-severity alert does not necessarily require automatic blocking. A low-severity rule could also be configured to block under a narrowly defined policy.
+
+### Alert correlation
+
+Repeated findings can be associated using a correlation key based on the source address and detection rule.
+
+The correlation process maintains:
+
+- Source address.
+- Detection rule.
+- Occurrence count.
+- First observation time.
+- Most recent observation time.
+
+Correlation helps identify repeated suspicious activity without treating every occurrence as an unrelated incident.
+
+The examples implement basic time-window correlation. Production systems may require multi-dimensional correlation, event deduplication, incident grouping, and distributed state management.
+
+## 8. Intrusion Prevention
+
+An IPS applies a preventive action after evaluating a detection result.
+
+The implementations support three response actions:
+
+| Action | Behavior |
+|---|---|
+| LOG | Record the finding |
+| ALERT | Generate a security notification |
+| BLOCK | Add the source address to the prevention blocklist |
+
+The demonstration uses a SQL injection signature configured for blocking.
+
+After the blocking decision, subsequent traffic from the blocked source is rejected by the in-memory processing engine.
+
+### Prevention workflow
+
+Detection result
+→ Evaluate configured action
+→ Apply response policy
+→ Record response
+→ Update prevention state
+→ Preserve audit information
+
+Prevention must be implemented carefully because false positives can interrupt legitimate business operations.
+
+A production IPS should include:
+
+- Temporary and permanent blocking policies.
+- Expiration of blocklist entries.
+- Authorized exceptions.
+- Emergency unblock procedures.
+- Rate limits.
+- Administrative authorization.
+- Response failure handling.
+- Audit trails.
+- Integration with actual network enforcement points.
+
+The example implementations simulate prevention decisions. They do not configure routers, firewalls, endpoint agents, or network packet-filtering infrastructure.
+
+## 9. Python Implementation
+
+The Python implementation models the security monitoring workflow through independent classes.
+
+### Main components
+
+| Class | Responsibility |
+|---|---|
+| `NetworkEvent` | Validates incoming telemetry |
+| `DetectionRule` | Represents a detection policy |
+| `RuleManager` | Controls rule lifecycle |
+| `SensorManager` | Registers and authorizes sensors |
+| `SignatureDetector` | Evaluates known signatures |
+| `AnomalyDetector` | Calculates statistical deviations |
+| `IntrusionPreventionEngine` | Coordinates detection and response |
+
+Python dataclasses represent structured events, rules, sensors, and alerts.
+
+Enums restrict severity, action, detection type, and sensor state to recognized values.
+
+Dictionaries provide efficient lookup by sensor and rule identifiers. Sets maintain blocked addresses. Deques implement bounded anomaly history.
+
+The JSON export mechanism writes an intermediate file before replacing the destination file.
+
+The built-in assertions validate normal traffic, signature detection, blocking, malformed addresses, and unauthorized network sources.
+
+### Execution
+
+Run the file using Python 3.10 or later.
+
+The program generates an `ids_alerts.json` audit file in the current working directory.
+
+## 10. JavaScript Implementation
+
+The JavaScript implementation emphasizes asynchronous event ingestion and event-driven security monitoring.
+
+### Main components
+
+- `NetworkSecurityEngine`: Coordinates event processing.
+- `RuleManager`: Maintains versioned rules.
+- `SensorRegistry`: Authorizes event sources.
+- `SignatureDetector`: Evaluates signature expressions.
+- `AnomalyDetector`: Maintains statistical baselines.
+- `AlertCorrelator`: Groups repeated findings.
+- `IPSController`: Maintains blocked addresses.
+
+Node.js `EventEmitter` publishes alerts and processing errors.
+
+Promises serialize state-changing operations through a processing queue. This protects shared in-memory state from concurrent submissions in the demonstration.
+
+Maps provide rule, sensor, and anomaly-history lookup. Sets provide efficient blocked-address membership checks.
+
+The implementation uses cryptographically generated UUIDs for alert identifiers.
+
+JSON audit records are written through an intermediate file and renamed after successful writing.
+
+The sensor network-prefix check is deliberately simplified. A production implementation should replace it with complete IPv4 and IPv6 CIDR validation.
+
+### Execution
+
+Run using Node.js 18 or later.
+
+The program produces an `ids_audit.json` file.
+
+## 11. C++17 Implementation
+
+The C++ implementation focuses on a compact detection and prevention engine.
+
+### Main components
+
+- `NetworkEvent`: Network telemetry structure.
+- `Sensor`: Sensor domain model.
+- `DetectionRule`: Compiled detection policy.
+- `Alert`: Detection result requiring attention.
+- `SensorRegistry`: Sensor authorization.
+- `RuleManager`: Rule lifecycle management.
+- `AnomalyDetector`: Rolling statistical model.
+- `IPSController`: Prevention state.
+- `NetworkSecurityEngine`: Detection orchestration.
+
+The implementation uses:
+
+- `std::unordered_map` for sensor lookup.
+- `std::map` for ordered rule management.
+- `std::set` for blocked-address membership.
+- `std::deque` for bounded statistical history.
+- `std::optional` for anomaly results.
+- `std::regex` for signature evaluation.
+
+The anomaly detector uses population variance and maintains a separate rolling window for each sensor and source address.
+
+The C++ program provides deterministic processing and explicit exception handling.
+
+Its IPv4 validation and network-prefix authorization are limited to the demonstration's IPv4 requirements. It does not implement full IPv6 or general CIDR processing.
+
+### Execution
+
+Compile using a C++17-compatible compiler.
+
+The program uses only the C++ standard library.
+
+## 12. Java 17 Implementation
+
+The Java implementation models an enterprise security monitoring service using explicit domain types and service boundaries.
+
+### Main components
+
+| Component | Responsibility |
+|---|---|
+| `NetworkEvent` | Immutable network event record |
+| `Sensor` | Sensor configuration |
+| `DetectionRule` | Immutable detection policy |
+| `Finding` | Detection result |
+| `SecurityAlert` | Security alert record |
+| `SensorService` | Sensor authorization |
+| `RuleService` | Rule management |
+| `SignatureService` | Signature evaluation |
+| `AnomalyService` | Statistical analysis |
+| `IPSService` | Prevention decisions |
+| `CorrelationService` | Repeated-event correlation |
+| `MonitoringService` | Enterprise workflow orchestration |
+
+Java records provide immutable event and domain representations.
+
+The services separate configuration, detection, prevention, and reporting responsibilities.
+
+`Map` maintains operational registries, while `Set` represents blocked addresses. Streams support reporting and aggregation.
+
+Custom exceptions distinguish security-processing failures from ordinary domain validation errors.
+
+The implementation uses immutable collections when exposing monitoring results to callers.
+
+### Enterprise considerations
+
+A larger deployment could introduce separate persistence services, authenticated management APIs, distributed event queues, role-based access control, and transactional audit processing.
+
+The current program provides the core domain and service behavior without third-party dependencies.
+
+### Execution
+
+Compile and execute using Java 17.
+
+The main class is `NetworkSecuritySystem`.
+
+## 13. PostgreSQL Database Architecture
+
+The PostgreSQL implementation provides persistent storage for the security monitoring workflow.
+
+### Relational model
+
+| Table | Purpose |
+|---|---|
+| `security_operators` | Administrative identities and roles |
+| `networks` | Network boundaries and environments |
+| `sensors` | Sensor registration and operational state |
+| `detection_rules` | Signature and anomaly policies |
+| `rule_audit` | Rule lifecycle history |
+| `network_events` | Raw network telemetry |
+| `detection_results` | Detection evaluation outcomes |
+| `alerts` | Security findings |
+| `alert_correlations` | Repeated-event grouping |
+| `blocked_addresses` | IPS prevention records |
+| `prevention_actions` | Recorded response operations |
+
+### Entity relationships
+
+Networks
+→ Sensors
+→ Network Events
+→ Detection Results
+→ Alerts
+→ Alert Correlations
+→ Prevention Actions
+
+Detection Rules
+→ Detection Results
+→ Alerts
+
+Detection Rules
+→ Rule Audit
+
+Security Operators
+→ Rule Changes
+→ Alert Assignments
+→ Prevention Actions
+
+### Database integrity
+
+Primary keys identify records. Foreign keys maintain relationships. Unique constraints prevent duplicate identifiers and addresses.
+
+Check constraints enforce valid ports, protocols, event sizes, confidence values, and lifecycle states.
+
+Indexes support common queries involving:
+
+- Event source and time.
+- Sensor and event time.
+- Destination port.
+- Alert severity.
+- Rule evaluation history.
+- Active blocklist entries.
+
+The partial indexes focus on frequently queried active records.
+
+### Functions and procedures
+
+`is_ip_blocked` determines whether an address has an active prevention entry.
+
+`is_rule_eligible` determines whether a rule is operationally enabled.
+
+`record_detection` records an evaluation and creates an alert when a match occurs. It also updates correlation information and applies the configured blocking action.
+
+The procedure uses PostgreSQL transactions so related database changes are committed or rolled back together.
+
+### Triggers
+
+`trg_rule_audit` records rule lifecycle and configuration changes.
+
+`trg_sensor_event_count` updates sensor processing counters when events are inserted.
+
+### Views
+
+`v_sensor_health` reports sensor status.
+
+`v_alert_summary` aggregates findings by severity, detection type, and operational status.
+
+`v_detection_performance` reports rule evaluation and matching statistics.
+
+These views provide reusable reporting structures without duplicating query logic.
+
+### Execution
+
+Run the complete SQL script using PostgreSQL 15 or later.
+
+The script creates the `security_monitoring` schema, its tables, indexes, functions, procedures, triggers, views, and demonstration records.
+
+The demonstration includes valid network events, signature matches, active and retired rules, alert records, and blocking actions.
+
+## 14. Detection Performance and Security Considerations
+
+### Computational complexity
+
+Let:
+
+- \(E\) represent the number of incoming network events.
+- \(R\) represent the number of active detection rules.
+- \(W\) represent the anomaly history window.
+- \(P\) represent the inspected payload length.
+
+| Operation | Approximate complexity |
+|---|---|
+| Sensor lookup | O(1) average |
+| Rule lookup | O(1) average for hash-based registries |
+| Rule iteration | O(R) |
+| Regular-expression evaluation | Pattern-dependent |
+| Anomaly baseline calculation | O(W) |
+| Blocklist membership | O(1) average for hash sets |
+| Ordered blocklist lookup | O(log B) for a tree set |
+| Event insertion | Database and index dependent |
+
+Regular-expression matching does not have a universal linear-time guarantee. Certain expressions can exhibit excessive backtracking.
+
+For large deployments, detection rules should be compiled, validated, indexed by applicable traffic attributes, and evaluated with bounded execution resources.
+
+### Security controls
+
+Operational IDS/IPS deployments require:
+
+- Authentication of sensor identities.
+- Authorization of rule-management operations.
+- Encryption of management and telemetry channels.
+- Validation of untrusted event data.
+- Restricted access to payload information.
+- Protection of audit records.
+- Secure configuration storage.
+- Monitoring of sensor availability.
+- Detection-rule version control.
+- Controlled prevention actions.
+- Incident response procedures.
+
+Network payloads can contain personal, confidential, or regulated information. Collection and retention policies should therefore restrict unnecessary payload storage.
+
+## 15. Important Implementation Limitations
+
+These programs are educational security-engineering implementations, not production packet inspection products.
+
+| Area | Demonstration limitation |
+|---|---|
+| Packet capture | Events are supplied directly rather than captured from interfaces |
+| Protocol inspection | Limited protocol metadata and payload inspection |
+| Encryption | Encrypted application content is not decrypted |
+| Signature engine | Regular-expression-based matching |
+| Anomaly detection | Single-feature statistical baseline |
+| Sensor authorization | Simplified network-prefix checks in several implementations |
+| Prevention | In-memory blocklist or simulated database action |
+| Distributed processing | No cluster coordination |
+| High availability | No failover implementation |
+| Persistence | Python and JavaScript use local JSON; Java and C++ use in-memory state |
+| Database authorization | Database roles and grants require deployment-specific configuration |
+
+The PostgreSQL procedure records a successful prevention operation in the demonstration database. It does not itself install a firewall rule or modify network traffic.
+
+A real IPS requires a trusted enforcement component capable of applying and verifying network-level actions.
+
+## 16. Integrated Operational Workflow
+
+The five implementations illustrate the same fundamental operational sequence:
+
+1. Register and configure network sensors.
+2. Define detection rules.
+3. Validate and activate rules.
+4. Receive network telemetry.
+5. Validate source identity and event structure.
+6. Inspect events using signatures.
+7. Evaluate statistical anomalies.
+8. Create detection results.
+9. Generate and classify alerts.
+10. Correlate repeated findings.
+11. Apply configured prevention decisions.
+12. Record operational and administrative history.
+13. Evaluate sensor health and detection performance.
+
+The central architectural distinction is that an IDS identifies suspicious activity, while an IPS can enforce preventive actions. Detection rules define what to recognize, sensors determine where observations originate, anomaly models establish behavioral baselines, and response policies determine what happens after a finding.
