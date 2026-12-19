@@ -1,0 +1,22 @@
+-- Day 114: Kubernetes Security; PostgreSQL 14+; synthetic offline records.
+BEGIN;CREATE SCHEMA IF NOT EXISTS day_114_kubernetes_security;SET search_path TO day_114_kubernetes_security,public;
+CREATE TABLE IF NOT EXISTS cases(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,code TEXT UNIQUE,title TEXT,mode TEXT);
+CREATE TABLE IF NOT EXISTS signal_catalog(code TEXT PRIMARY KEY,weight INT CHECK(weight BETWEEN 0 AND 100),meaning TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS observations(id TEXT PRIMARY KEY,case_id BIGINT REFERENCES cases(id),entity TEXT NOT NULL,event_type TEXT NOT NULL,observed_at TIMESTAMPTZ NOT NULL,confidence NUMERIC(4,3) CHECK(confidence BETWEEN 0 AND 1),context TEXT NOT NULL,attributes JSONB NOT NULL DEFAULT '{}'::jsonb);
+CREATE TABLE IF NOT EXISTS observation_signals(observation_id TEXT REFERENCES observations(id),signal_code TEXT REFERENCES signal_catalog(code),PRIMARY KEY(observation_id,signal_code));
+CREATE INDEX IF NOT EXISTS obs_time_idx ON observations(observed_at);
+CREATE INDEX IF NOT EXISTS obs_attributes_idx ON observations USING GIN(attributes);
+CREATE OR REPLACE FUNCTION priority_band(n NUMERIC) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $$ SELECT CASE WHEN COALESCE(n,0)>=70 THEN 'HIGH' WHEN COALESCE(n,0)>=40 THEN 'MEDIUM' ELSE 'LOW' END $$;
+INSERT INTO cases(code,title,mode)VALUES('DAY-114-LAB','Kubernetes Security','kubernetes_security')ON CONFLICT(code)DO NOTHING;
+INSERT INTO signal_catalog VALUES ('wildcard_rbac',25,'RBAC grants wildcard verbs or resources'),('privileged_pod',30,'Pod security context permits privileged execution'),('host_path_mount',20,'A workload mounts a host filesystem path'),('root_container',18,'Container may run as root'),('no_resource_limits',8,'CPU or memory limits are missing'),('no_network_policy',15,'Namespace lacks expected network isolation policy'),('secret_plaintext',25,'Sensitive value is embedded directly in manifest data'),('default_service_account',12,'Workload uses the default service account without review') ON CONFLICT(code)DO UPDATE SET weight=EXCLUDED.weight,meaning=EXCLUDED.meaning;
+INSERT INTO observations(id,case_id,entity,event_type,observed_at,confidence,context,attributes)VALUES ('K8S-114-01',1,'prod/payments-api','deployment_manifest_review','2026-12-15T15:00:00Z'::timestamptz,0.97,'Offline manifest review identifies privileged mode, a root user and missing resource limits.','{"namespace":"prod","kind":"Deployment","service_account":"payments-sa","host_path":false,"network_policy":"present"}'::jsonb),('K8S-114-02',1,'prod/legacy-controller','rbac_review','2026-12-15T15:06:00Z'::timestamptz,0.95,'A synthetic ClusterRole allows wildcard actions and the workload uses the default service account.','{"namespace":"prod","kind":"ClusterRoleBinding","service_account":"default","verbs":["*"],"resources":["*"]}'::jsonb),('K8S-114-03',1,'dev/report-runner','manifest_review','2026-12-15T15:12:00Z'::timestamptz,0.9,'Training manifest includes a hostPath mount, a placeholder secret literal and no namespace network policy.','{"namespace":"dev","kind":"Pod","service_account":"default","host_path":true,"network_policy":"missing","secret_value":"REDACTED-TRAINING-PLACEHOLDER"}'::jsonb) ON CONFLICT(id)DO NOTHING;
+INSERT INTO observation_signals VALUES ('K8S-114-01','privileged_pod'),('K8S-114-01','root_container'),('K8S-114-01','no_resource_limits'),('K8S-114-02','wildcard_rbac'),('K8S-114-02','default_service_account'),('K8S-114-03','host_path_mount'),('K8S-114-03','secret_plaintext'),('K8S-114-03','no_network_policy') ON CONFLICT DO NOTHING;
+CREATE OR REPLACE VIEW risk_assessment AS SELECT o.id,o.entity,o.event_type,o.observed_at,o.confidence,
+ LEAST(100,COALESCE(SUM(c.weight*o.confidence),0))::NUMERIC(6,2) AS score,
+ priority_band(LEAST(100,COALESCE(SUM(c.weight*o.confidence),0))) AS priority,COUNT(s.signal_code) AS signal_count,o.context,o.attributes
+ FROM observations o LEFT JOIN observation_signals s ON s.observation_id=o.id LEFT JOIN signal_catalog c ON c.code=s.signal_code
+ GROUP BY o.id,o.entity,o.event_type,o.observed_at,o.confidence,o.context,o.attributes;
+CREATE OR REPLACE VIEW signal_frequency AS SELECT c.code,c.meaning,COUNT(*) AS hits FROM signal_catalog c JOIN observation_signals s ON s.signal_code=c.code GROUP BY c.code,c.meaning;
+COMMIT;
+-- SELECT * FROM day_114_kubernetes_security.risk_assessment ORDER BY score DESC;
+-- SELECT * FROM day_114_kubernetes_security.signal_frequency ORDER BY hits DESC;
